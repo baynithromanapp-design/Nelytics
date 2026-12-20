@@ -1,0 +1,21 @@
+{
+  "name": "nelytics-backend",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Secure HTTPS backend gateway for Nelytics monitoring NeliPlay (com.nelitv.app)",
+  "main": "dist/server.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2",
+    "firebase-admin": "^13.0.2",
+    "@google-analytics/data": "^4.12.0"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^22.10.0",
+    "typescript": "^5.7.2"
+  }
+}

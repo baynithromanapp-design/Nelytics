@@ -1,0 +1,6 @@
+{
+  "name": "Nelytics",
+  "description": "Private analytics and monetization management platform for monitoring the NeliPlay Android application.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
