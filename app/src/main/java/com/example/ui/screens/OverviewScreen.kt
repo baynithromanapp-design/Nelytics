@@ -356,7 +356,12 @@ fun OverviewScreen(
                         title = if (showTzs) "Adsterra est. (TZS)" else "Adsterra est.",
                         value = MetricFormat.currency(adsterraEstUsd, showTzs, rate),
                         subtitle = if (adsterra.apiConfigured) {
-                            "${uiState.selectedRange.shortLabel} • Web live"
+                            val allTime = adsterra.revenueAllTimeUsd
+                            if (allTime != null && uiState.selectedRange != DateRangeFilter.ALL_TIME && allTime > (adsterraEstUsd ?: 0.0) + 0.0001) {
+                                "${uiState.selectedRange.shortLabel} • Total ${MetricFormat.currency(allTime, showTzs, rate)}"
+                            } else {
+                                "${uiState.selectedRange.shortLabel} • Web live"
+                            }
                         } else {
                             "Awaiting API key"
                         },

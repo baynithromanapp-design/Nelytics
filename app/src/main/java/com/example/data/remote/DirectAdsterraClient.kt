@@ -53,10 +53,20 @@ object DirectAdsterraClient {
         }.format(cal.time)
     }
 
+    private fun lastMonthEndKeyUtc(): String {
+        val cal = Calendar.getInstance(TimeZone.getTimeZone("UTC")).apply {
+            set(Calendar.DAY_OF_MONTH, 1)
+            add(Calendar.DAY_OF_MONTH, -1)
+        }
+        return SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+            timeZone = TimeZone.getTimeZone("UTC")
+        }.format(cal.time)
+    }
+
     private fun getJson(url: String, apiKey: String): String {
         val req = Request.Builder()
             .url(url)
-            .header("X-API-Key", apiKey.trim())
+            .header("X-API-Key", apiKey.trim().trim('"'))
             .header("Accept", "application/json")
             .build()
 
@@ -75,9 +85,16 @@ object DirectAdsterraClient {
             trimmed.startsWith("[") -> JSONArray(trimmed)
             trimmed.startsWith("{") -> {
                 val obj = JSONObject(trimmed)
+                val dataObj = obj.optJSONObject("data")
+                val resultObj = obj.optJSONObject("result")
                 obj.optJSONArray("items")
                     ?: obj.optJSONArray("data")
                     ?: obj.optJSONArray("results")
+                    ?: dataObj?.optJSONArray("items")
+                    ?: dataObj?.optJSONArray("results")
+                    ?: dataObj?.optJSONArray("rows")
+                    ?: resultObj?.optJSONArray("items")
+                    ?: resultObj?.optJSONArray("results")
                     ?: JSONArray()
             }
             else -> JSONArray()
@@ -89,13 +106,37 @@ object DirectAdsterraClient {
         }
     }
 
+    private fun extractSummaryRevenue(rawJson: String): Double? = runCatching {
+        val trimmed = rawJson.trim()
+        if (!trimmed.startsWith("{")) return@runCatching null
+        val obj = JSONObject(trimmed)
+        val totalObj = obj.optJSONObject("total")
+            ?: obj.optJSONObject("data")?.optJSONObject("total")
+            ?: obj.optJSONObject("totals")
+            ?: obj.optJSONObject("summary")
+        if (totalObj != null) {
+            return@runCatching totalObj.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
+        }
+        val items = extractItems(rawJson)
+        if (items.isNotEmpty()) {
+            return@runCatching items.sumOf {
+                it.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
+            }
+        }
+        null
+    }.getOrNull()
+
     private fun JSONObject.optFlexibleDouble(vararg keys: String): Double {
         for (k in keys) {
             if (!has(k) || isNull(k)) continue
             val v = opt(k)
             val parsed = when (v) {
                 is Number -> v.toDouble()
-                is String -> v.trim().toDoubleOrNull()
+                is String -> v.trim()
+                    .replace("$", "")
+                    .replace(",", "")
+                    .replace(" ", "")
+                    .toDoubleOrNull()
                 else -> null
             }
             if (parsed != null) return parsed
@@ -109,12 +150,47 @@ object DirectAdsterraClient {
             val v = opt(k)
             val parsed = when (v) {
                 is Number -> v.toLong()
-                is String -> v.trim().toDoubleOrNull()?.toLong()
+                is String -> v.trim()
+                    .replace(",", "")
+                    .replace(" ", "")
+                    .toDoubleOrNull()
+                    ?.toLong()
                 else -> null
             }
             if (parsed != null) return parsed
         }
         return 0L
+    }
+
+    private fun fetchStatsItems(
+        startDate: String,
+        finishDate: String,
+        groupBy: String,
+        apiKey: String,
+    ): List<JSONObject> {
+        val bracketUrl = "$BASE_URL/stats.json?start_date=$startDate&finish_date=$finishDate&group_by%5B%5D=$groupBy"
+        val plainUrl = "$BASE_URL/stats.json?start_date=$startDate&finish_date=$finishDate&group_by=$groupBy"
+        val firstRes = runCatching { extractItems(getJson(bracketUrl, apiKey)) }
+        val firstItems = firstRes.getOrNull()
+        if (!firstItems.isNullOrEmpty()) return firstItems
+        val secondRes = runCatching { extractItems(getJson(plainUrl, apiKey)) }
+        val secondItems = secondRes.getOrNull()
+        if (!secondItems.isNullOrEmpty()) return secondItems
+        if (firstRes.isSuccess) return firstItems.orEmpty()
+        if (secondRes.isSuccess) return secondItems.orEmpty()
+        throw firstRes.exceptionOrNull() ?: secondRes.exceptionOrNull() ?: IllegalStateException("Adsterra stats unavailable.")
+    }
+
+    private fun fetchYearRangeRevenue(startDate: String, finishDate: String, apiKey: String): Double {
+        val grouped = runCatching {
+            fetchStatsItems(startDate, finishDate, "domain", apiKey)
+                .sumOf { it.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum") }
+        }.getOrNull() ?: 0.0
+        if (grouped > 0.0) return grouped
+        val ungrouped = runCatching {
+            extractSummaryRevenue(getJson("$BASE_URL/stats.json?start_date=$startDate&finish_date=$finishDate", apiKey))
+        }.getOrNull() ?: 0.0
+        return maxOf(grouped, ungrouped)
     }
 
     suspend fun fetchMonetization(
@@ -132,7 +208,9 @@ object DirectAdsterraClient {
             val thirtyDaysKey = dateKeyUtc(29)
             val thisMonthPrefix = monthPrefixUtc(0)
             val lastMonthPrefix = monthPrefixUtc(1)
+            val lastMonthEndKey = lastMonthEndKeyUtc()
             val thisYearPrefix = yearPrefixUtc()
+            val thisYearInt = thisYearPrefix.toIntOrNull() ?: 2026
 
             // Fetch domain & placement dictionaries (non-fatal)
             val domainNames = runCatching {
@@ -152,47 +230,43 @@ object DirectAdsterraClient {
                 }
             }.getOrDefault(emptyMap())
 
-            // Primary daily stats rollup (90d or 180d for 6M)
-            val lookback = if (selectedRange == DateRangeFilter.LAST_180D) 179 else 89
-            val startDaily = dateKeyUtc(lookback)
-            val dailyItems = extractItems(
-                getJson("$BASE_URL/stats.json?start_date=$startDaily&finish_date=$todayKey&group_by%5B%5D=date", apiKey),
-            )
-
-            // Wider 365-day rollup for Year / All-Time totals (non-fatal fallback)
+            // Primary daily stats rollup (last 90d or 180d) + full 365d rollup
+            val start90 = dateKeyUtc(89)
+            val daily90Items = fetchStatsItems(start90, todayKey, "date", apiKey)
             val yearlyItems = runCatching {
-                val start365 = dateKeyUtc(365)
-                extractItems(
-                    getJson("$BASE_URL/stats.json?start_date=$start365&finish_date=$todayKey&group_by%5B%5D=date", apiKey),
-                )
+                fetchStatsItems(dateKeyUtc(364), todayKey, "date", apiKey)
             }.getOrDefault(emptyList())
 
-            var revToday = 0.0
-            var revYest = 0.0
-            var rev7d = 0.0
-            var rev30d = 0.0
-            var revThisMonth = 0.0
-            var revLastMonth = 0.0
-            var revThisYear = 0.0
-            var revAll = 0.0
+            // Merge deduplicated daily rows across 365d + 90d so charts & period sums never drop older days
+            data class DayRow(val rev: Double, val imp: Long, val clicks: Long)
+            val allDailyByDate = sortedMapOf<String, DayRow>()
 
-            val useYearly = yearlyItems.isNotEmpty()
-            if (useYearly) {
-                for (item in yearlyItems) {
+            fun ingest(items: List<JSONObject>) {
+                for (item in items) {
                     val day = item.optString("date").take(10)
-                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings")
-                    revAll += rev
-                    if (day.startsWith(thisYearPrefix)) revThisYear += rev
+                    if (day.length < 10) continue
+                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
+                    val imp = item.optFlexibleLong("impression", "impressions")
+                    val clicks = item.optFlexibleLong("clicks", "click")
+                    val prev = allDailyByDate[day]
+                    if (prev == null || rev >= prev.rev) {
+                        allDailyByDate[day] = DayRow(
+                            rev = maxOf(rev, prev?.rev ?: 0.0),
+                            imp = maxOf(imp, prev?.imp ?: 0L),
+                            clicks = maxOf(clicks, prev?.clicks ?: 0L),
+                        )
+                    }
                 }
             }
+            ingest(yearlyItems)
+            ingest(daily90Items)
 
-            var revCustomSum = 0.0
             val periodStartKey = when (selectedRange) {
                 DateRangeFilter.TODAY -> todayKey
                 DateRangeFilter.YESTERDAY -> yestKey
                 DateRangeFilter.LAST_7D -> sevenDaysKey
                 DateRangeFilter.LAST_30D -> thirtyDaysKey
-                DateRangeFilter.LAST_90D -> dateKeyUtc(89)
+                DateRangeFilter.LAST_90D -> start90
                 DateRangeFilter.LAST_180D -> dateKeyUtc(179)
                 DateRangeFilter.THIS_MONTH -> "$thisMonthPrefix-01"
                 DateRangeFilter.LAST_MONTH -> "$lastMonthPrefix-01"
@@ -202,52 +276,76 @@ object DirectAdsterraClient {
             }
             val periodEndKey = when (selectedRange) {
                 DateRangeFilter.YESTERDAY -> yestKey
+                DateRangeFilter.LAST_MONTH -> lastMonthEndKey
                 DateRangeFilter.CUSTOM -> customEndIso?.takeIf { it.matches(Regex("\\d{4}-\\d{2}-\\d{2}")) } ?: todayKey
                 else -> todayKey
             }
 
+            // If a custom range or older date window reaches before 365 days ago, fetch it directly too
+            val oldestMergedDate = allDailyByDate.keys.firstOrNull()
+            if (selectedRange == DateRangeFilter.CUSTOM && (oldestMergedDate == null || periodStartKey < dateKeyUtc(364))) {
+                runCatching { ingest(fetchStatsItems(periodStartKey, periodEndKey, "date", apiKey)) }
+            }
+
+            var revToday = 0.0
+            var revYest = 0.0
+            var rev7d = 0.0
+            var rev30d = 0.0
+            var revThisMonth = 0.0
+            var revLastMonth = 0.0
+            var revThisYear = 0.0
+            var revAllFromDaily = 0.0
+            var revCustomSum = 0.0
             val dailyRev = sortedMapOf<String, Double>()
             var periodImp = 0L
             var periodClicks = 0L
 
-            for (item in dailyItems) {
-                val day = item.optString("date").take(10)
-                val rev = item.optFlexibleDouble("revenue", "earning", "earnings")
-                val imp = item.optFlexibleLong("impression", "impressions")
-                val clicks = item.optFlexibleLong("clicks", "click")
-
-                if (!useYearly) {
-                    revAll += rev
-                    if (day.startsWith(thisYearPrefix)) revThisYear += rev
-                }
-                if (day == todayKey) revToday += rev
-                if (day == yestKey) revYest += rev
-                if (day >= sevenDaysKey) rev7d += rev
-                if (day >= thirtyDaysKey) rev30d += rev
-                if (day.startsWith(thisMonthPrefix)) revThisMonth += rev
-                if (day.startsWith(lastMonthPrefix)) revLastMonth += rev
+            for ((day, row) in allDailyByDate) {
+                revAllFromDaily += row.rev
+                if (day.startsWith(thisYearPrefix)) revThisYear += row.rev
+                if (day == todayKey) revToday += row.rev
+                if (day == yestKey) revYest += row.rev
+                if (day >= sevenDaysKey) rev7d += row.rev
+                if (day >= thirtyDaysKey) rev30d += row.rev
+                if (day.startsWith(thisMonthPrefix)) revThisMonth += row.rev
+                if (day.startsWith(lastMonthPrefix)) revLastMonth += row.rev
 
                 if (day in periodStartKey..periodEndKey) {
-                    revCustomSum += rev
-                    periodImp += imp
-                    periodClicks += clicks
-                    if (day.isNotBlank()) {
-                        dailyRev[day] = (dailyRev[day] ?: 0.0) + rev
-                    }
+                    revCustomSum += row.rev
+                    periodImp += row.imp
+                    periodClicks += row.clicks
+                    dailyRev[day] = row.rev
                 }
             }
 
+            // Cross-check true multi-year All-Time revenue (handles earnings older than 365d or date-group caps)
+            val olderEndDate = "${thisYearInt - 1}-12-31"
+            val currentYearTotal = runCatching {
+                fetchYearRangeRevenue("$thisYearPrefix-01-01", todayKey, apiKey)
+            }.getOrDefault(0.0)
+            val prevYearTotal = runCatching {
+                fetchYearRangeRevenue("${thisYearInt - 1}-01-01", olderEndDate, apiKey)
+            }.getOrDefault(0.0)
+            val earlierYearsTotal = runCatching {
+                fetchYearRangeRevenue("2020-01-01", "${thisYearInt - 2}-12-31", apiKey)
+            }.getOrDefault(0.0)
+            val allTimeRangeTotal = maxOf(
+                currentYearTotal + prevYearTotal + earlierYearsTotal,
+                runCatching { fetchYearRangeRevenue("2020-01-01", todayKey, apiKey) }.getOrDefault(0.0),
+            )
+            revThisYear = maxOf(revThisYear, currentYearTotal)
+            val revAll = maxOf(revAllFromDaily, allTimeRangeTotal)
+
             // Selected range for breakdown queries (bounded cleanly to ISO YYYY-MM-DD)
-            val breakStart = if (selectedRange == DateRangeFilter.ALL_TIME) dateKeyUtc(365) else periodStartKey
+            val breakStart = if (selectedRange == DateRangeFilter.ALL_TIME) "2020-01-01" else periodStartKey
 
             val domainStats = runCatching {
-                extractItems(
-                    getJson("$BASE_URL/stats.json?start_date=$breakStart&finish_date=$periodEndKey&group_by%5B%5D=domain", apiKey),
-                ).map { item ->
-                    val id = item.opt("domain")?.toString().orEmpty()
+                fetchStatsItems(breakStart, periodEndKey, "domain", apiKey).map { item ->
+                    val id = item.opt("domain")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+                        ?: item.opt("domain_id")?.toString().orEmpty()
                     val imp = item.optFlexibleLong("impression", "impressions")
                     val clicks = item.optFlexibleLong("clicks", "click")
-                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings")
+                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
                     val ctr = if (imp > 0) (clicks.toDouble() / imp.toDouble()) * 100.0 else item.optFlexibleDouble("ctr").takeIf { it > 0 }
                     val cpm = if (imp > 0) (rev / imp.toDouble()) * 1000.0 else item.optFlexibleDouble("cpm").takeIf { it > 0 }
                     AdsterraDomainStat(
@@ -265,13 +363,12 @@ object DirectAdsterraClient {
             )
 
             val placementStats = runCatching {
-                extractItems(
-                    getJson("$BASE_URL/stats.json?start_date=$breakStart&finish_date=$periodEndKey&group_by%5B%5D=placement", apiKey),
-                ).map { item ->
-                    val id = item.opt("placement")?.toString().orEmpty()
+                fetchStatsItems(breakStart, periodEndKey, "placement", apiKey).map { item ->
+                    val id = item.opt("placement")?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+                        ?: item.opt("placement_id")?.toString().orEmpty()
                     val imp = item.optFlexibleLong("impression", "impressions")
                     val clicks = item.optFlexibleLong("clicks", "click")
-                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings")
+                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
                     val cpm = if (imp > 0) (rev / imp.toDouble()) * 1000.0 else item.optFlexibleDouble("cpm").takeIf { it > 0 }
                     val meta = placementMeta[id]
                     AdsterraPlacementStat(
@@ -287,11 +384,9 @@ object DirectAdsterraClient {
             }.getOrDefault(emptyList())
 
             val countryStats = runCatching {
-                extractItems(
-                    getJson("$BASE_URL/stats.json?start_date=$breakStart&finish_date=$periodEndKey&group_by%5B%5D=country", apiKey),
-                ).map { item ->
+                fetchStatsItems(breakStart, periodEndKey, "country", apiKey).map { item ->
                     val code = item.optString("country", "INTL").uppercase(Locale.US).ifBlank { "INTL" }
-                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings")
+                    val rev = item.optFlexibleDouble("revenue", "earning", "earnings", "money", "profit", "amount", "sum")
                     val name = Locale("", code).displayCountry.ifBlank { code }
                     val region = when (code) {
                         "TZ", "KE", "UG" -> "East Africa"
@@ -307,7 +402,12 @@ object DirectAdsterraClient {
                 }.sortedByDescending { it.revenueUsd ?: 0.0 }.take(15)
             }.getOrDefault(emptyList())
 
-            val selectedTotal = when (selectedRange) {
+            // Reconcile domain-grouped sum for selected range in case date-grouped returned fewer rows
+            val domainSumSelected = domainStats.sumOf { it.revenueUsd }
+            val domainImpSelected = domainStats.sumOf { it.impressions }
+            val domainClicksSelected = domainStats.sumOf { it.clicks }
+
+            val rawSelectedTotal = when (selectedRange) {
                 DateRangeFilter.TODAY -> revToday
                 DateRangeFilter.YESTERDAY -> revYest
                 DateRangeFilter.LAST_7D -> rev7d
@@ -321,9 +421,12 @@ object DirectAdsterraClient {
                 DateRangeFilter.THIS_YEAR -> revThisYear
                 DateRangeFilter.ALL_TIME -> revAll
             }
+            val selectedTotal = maxOf(rawSelectedTotal, domainSumSelected)
+            val finalImp = maxOf(periodImp, domainImpSelected)
+            val finalClicks = maxOf(periodClicks, domainClicksSelected)
 
-            val avgCpm = if (periodImp > 0) (selectedTotal / periodImp.toDouble()) * 1000.0 else null
-            val avgCtr = if (periodImp > 0) (periodClicks.toDouble() / periodImp.toDouble()) * 100.0 else null
+            val avgCpm = if (finalImp > 0) (selectedTotal / finalImp.toDouble()) * 1000.0 else null
+            val avgCtr = if (finalImp > 0) (finalClicks.toDouble() / finalImp.toDouble()) * 100.0 else null
 
             AdsterraMonetizationSummary(
                 apiConfigured = true,
@@ -335,9 +438,9 @@ object DirectAdsterraClient {
                 revenueThisMonthUsd = revThisMonth,
                 revenueLastMonthUsd = revLastMonth,
                 revenueThisYearUsd = revThisYear,
-                revenueAllTimeUsd = revAll,
-                totalImpressions = periodImp,
-                totalClicks = periodClicks,
+                revenueAllTimeUsd = maxOf(revAll, selectedTotal),
+                totalImpressions = finalImp,
+                totalClicks = finalClicks,
                 avgCpmUsd = avgCpm,
                 avgCtrPct = avgCtr,
                 dailyRevenueSeries = dailyRev.entries.map { (d, r) ->

@@ -282,6 +282,29 @@ fun MonetizationScreen(
                 }
             }
             item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    EmeraldHeroKpiCard(
+                        title = if (showTzs) "All-Time (TZS)" else "All-Time Total",
+                        value = MetricFormat.currency(adsterra.revenueAllTimeUsd, showTzs, rate),
+                        subtitle = if (showTzs) "USD ${MetricFormat.usd(adsterra.revenueAllTimeUsd, 4)}" else "Full Adsterra history",
+                        icon = Icons.Rounded.AccountBalanceWallet,
+                        accentStyle = true,
+                        modifier = Modifier.weight(1f).testTag("adsterra_all_time_card"),
+                    )
+                    EmeraldHeroKpiCard(
+                        title = uiState.selectedRange.shortLabel + if (showTzs) " (TZS)" else " Revenue",
+                        value = MetricFormat.currency(adsterra.selectedPeriodRevenueUsd, showTzs, rate),
+                        subtitle = "This Month ${MetricFormat.currency(adsterra.revenueThisMonthUsd, showTzs, rate)}",
+                        icon = Icons.Rounded.MonetizationOn,
+                        accentStyle = false,
+                        modifier = Modifier.weight(1f).testTag("adsterra_period_card"),
+                    )
+                }
+            }
+            item {
                 ObsidianPanel {
                     SectionHeader(
                         title = "Adsterra Revenue Trend",
