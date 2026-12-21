@@ -17,6 +17,7 @@ import com.example.data.local.NotificationDao
 import com.example.data.local.NotificationEntity
 import com.example.data.local.SettingsStore
 import com.example.data.model.DashboardSnapshot
+import com.example.data.model.DateRangeFilter
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -131,7 +132,18 @@ object AnalyticsNotifier {
         val nowMs = System.currentTimeMillis()
         val rate = usdToTzsRate.coerceAtLeast(1.0)
 
-        var updated = prev.copy(dateKey = todayKey)
+        var updated = if (isNewDay) {
+            // Silently reset daily counters on a new day so stale yesterday values never fire fake spikes
+            prev.copy(
+                dateKey = todayKey,
+                earningsTodayUsd = -1.0,
+                adsterraTodayUsd = -1.0,
+                todayVisitors = -1L,
+                todayViews = -1L,
+            )
+        } else {
+            prev.copy(dateKey = todayKey)
+        }
 
         // Helper to persist + dispatch each alert consistently
         suspend fun emitAlert(
@@ -260,10 +272,10 @@ object AnalyticsNotifier {
             updated = updated.copy(harakaPayCompletedCount = hp.completedCount)
         }
 
-        // 3) Unity Ads Earnings increase
+        // 3) Unity Ads Earnings increase (same-day fresh delta only — never fake rollover)
         val earningsToday = snapshot.unity.revenueTodayUsd
         if (earningsToday != null) {
-            val prevEarnings = if (isNewDay) 0.0 else prev.earningsTodayUsd
+            val prevEarnings = if (isNewDay) -1.0 else prev.earningsTodayUsd
             if (prevEarnings >= 0.0 && earningsToday > prevEarnings + 0.004) {
                 val delta = earningsToday - prevEarnings
                 emitAlert(
@@ -280,10 +292,10 @@ object AnalyticsNotifier {
             updated = updated.copy(earningsTodayUsd = earningsToday)
         }
 
-        // 4) Adsterra Earnings increase
+        // 4) Adsterra Earnings increase (same-day fresh delta only — never fake rollover)
         val adsterraToday = snapshot.adsterra.revenueTodayUsd
         if (adsterraToday != null) {
-            val prevAdsterra = if (isNewDay) 0.0 else prev.adsterraTodayUsd
+            val prevAdsterra = if (isNewDay) -1.0 else prev.adsterraTodayUsd
             if (prevAdsterra >= 0.0 && adsterraToday > prevAdsterra + 0.004) {
                 val delta = adsterraToday - prevAdsterra
                 emitAlert(
@@ -300,7 +312,7 @@ object AnalyticsNotifier {
             updated = updated.copy(adsterraTodayUsd = adsterraToday)
         }
 
-        // 5) Registered accounts increase
+        // 5) Real Registered Accounts increase (Firebase Auth — independent of date range filter)
         val registeredUsers = snapshot.overview.totalRegisteredUsers
         if (registeredUsers != null) {
             if (prev.registeredUsers >= 0L && registeredUsers > prev.registeredUsers) {
@@ -309,48 +321,76 @@ object AnalyticsNotifier {
                     eventKey = "reg_${todayKey}_$registeredUsers",
                     category = "audience",
                     notifId = NOTIF_REGISTERED_ID,
-                    title = "+$delta New NeliPlay Registration${if (delta == 1L) "" else "s"}",
-                    body = "Total registered accounts: %,d".format(Locale.US, registeredUsers),
+                    title = "+$delta New Account Registered",
+                    body = "Firebase Auth total: %,d registered NeliPlay accounts.".format(Locale.US, registeredUsers),
                     amountLabel = "+$delta",
-                    isImportant = delta >= 5L,
+                    isImportant = delta >= 1L,
                     targetRoute = "users",
                 )
             }
             updated = updated.copy(registeredUsers = registeredUsers)
         }
 
-        // 6) Total users growth
-        val totalUsers = snapshot.overview.totalUsers
+        // 6) Real GA4 Unique Visitors TODAY (independent of selected date range — eliminates fake filter-switch spikes!)
+        val todayVisitors = snapshot.visitorPeriods.todayUsers
         val activeNow = snapshot.overview.currentlyActiveUsers
-        if (totalUsers != null) {
-            if (prev.totalUsers >= 0L && totalUsers > prev.totalUsers) {
-                val delta = totalUsers - prev.totalUsers
-                val activeNote = activeNow?.let { " • $it online now" }.orEmpty()
+        if (todayVisitors != null && todayVisitors >= 0L) {
+            val prevVisitors = if (isNewDay) -1L else prev.todayVisitors
+            if (prevVisitors >= 0L && todayVisitors > prevVisitors) {
+                val delta = todayVisitors - prevVisitors
+                val activeNote = if (activeNow != null && activeNow > 0L) " • $activeNow online now" else ""
                 emitAlert(
-                    eventKey = "users_${todayKey}_$totalUsers",
+                    eventKey = "today_visitors_${todayKey}_$todayVisitors",
                     category = "audience",
                     notifId = NOTIF_USERS_ID,
-                    title = "Audience Grew (+$delta Users)",
-                    body = "Total NeliPlay users: %,d$activeNote".format(Locale.US, totalUsers),
+                    title = "+$delta Real Visitor${if (delta == 1L) "" else "s"} Today",
+                    body = "GA4 today: %,d unique visitor${if (todayVisitors == 1L) "" else "s"}$activeNote".format(Locale.US, todayVisitors),
                     amountLabel = "+$delta",
-                    isImportant = delta >= 10L,
-                    targetRoute = "users",
+                    isImportant = delta >= 5L,
+                    targetRoute = "live",
                 )
             }
-            updated = updated.copy(totalUsers = totalUsers)
+            updated = updated.copy(todayVisitors = todayVisitors)
         }
 
-        // 7) Live active users spike
+        // 7) Real Content Engagement / Views TODAY (only checked on DateRangeFilter.TODAY so ranges never cross-compare)
+        if (snapshot.range == DateRangeFilter.TODAY &&
+            (snapshot.overview.totalContentViews != null || snapshot.website.pageViews != null)
+        ) {
+            val todayViews = (snapshot.overview.totalContentViews ?: 0L) + (snapshot.website.pageViews ?: 0L)
+            val prevViews = if (isNewDay) -1L else prev.todayViews
+            if (prevViews >= 0L && todayViews >= prevViews + 5L) {
+                val delta = todayViews - prevViews
+                val topTitle = snapshot.website.topPages.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+                    ?: snapshot.content.firstOrNull()?.title?.takeIf { it.isNotBlank() }
+                val topNote = topTitle?.let { " • Top: ${it.take(36)}" }.orEmpty()
+                emitAlert(
+                    eventKey = "today_views_${todayKey}_${todayViews / 5L}",
+                    category = "audience",
+                    notifId = NOTIF_USERS_ID + 10,
+                    title = "+$delta Real Views Today",
+                    body = "App & Web engagement hit %,d views today$topNote".format(Locale.US, todayViews),
+                    amountLabel = "+$delta views",
+                    isImportant = delta >= 20L,
+                    targetRoute = "live",
+                )
+            }
+            updated = updated.copy(todayViews = todayViews)
+        }
+
+        // 8) Real Live Online Users Spike (GA4 Realtime — shows actual active screen/title)
         if (activeNow != null) {
-            if (prev.activeNow >= 0L && activeNow >= prev.activeNow + 3L) {
+            if (prev.activeNow >= 0L && activeNow > 0L && activeNow >= prev.activeNow + 2L) {
+                val topLive = snapshot.liveEvents.firstOrNull { it.activeUsersCount > 0L }
+                val liveDetail = topLive?.let { " • Watching: ${it.title.take(32)}" }.orEmpty()
                 emitAlert(
                     eventKey = "live_${todayKey}_${nowMs / 600_000L}_$activeNow",
                     category = "audience",
                     notifId = NOTIF_ACTIVE_SPIKE_ID,
-                    title = "Live Audience Spike ($activeNow online)",
-                    body = "Active users across NeliPlay App & Web rose from ${prev.activeNow} to $activeNow.",
+                    title = "$activeNow Active Users Online Now",
+                    body = "GA4 live rose from ${prev.activeNow} to $activeNow$liveDetail.",
                     amountLabel = "$activeNow live",
-                    isImportant = activeNow >= 10L,
+                    isImportant = activeNow >= 5L,
                     targetRoute = "live",
                 )
             }

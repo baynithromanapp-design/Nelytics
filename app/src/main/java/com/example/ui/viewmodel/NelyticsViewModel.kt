@@ -78,6 +78,7 @@ class NelyticsViewModel(
 
     init {
         viewModelScope.launch {
+            withContext(Dispatchers.IO) { runCatching { notificationDao?.deleteLegacyFakeGrowthAlerts() } }
             val cached = withContext(Dispatchers.IO) { snapshotCache.load() }
             val savedPeriods = withContext(Dispatchers.IO) { repository.loadLatestVisitorHistory() }
             if (cached != null || savedPeriods.updatedAtEpochMs != null) {
@@ -415,10 +416,15 @@ class NelyticsViewModel(
             if (merged.isBackendReachable) {
                 withContext(Dispatchers.IO) {
                     snapshotCache.save(merged)
+                }
+            }
+            // Evaluate alerts strictly from freshly fetched API data — never stale cached merge
+            if (result.isBackendReachable) {
+                withContext(Dispatchers.IO) {
                     com.example.notifications.AnalyticsNotifier.evaluateAndNotify(
                         context = appContext,
                         settingsStore = settingsStore,
-                        snapshot = merged,
+                        snapshot = result,
                         notificationDao = notificationDao,
                         usdToTzsRate = st.settings.exchangeRate.usdToTzsRate,
                     )
@@ -826,7 +832,7 @@ class NelyticsViewModel(
                     com.example.notifications.AnalyticsNotifier.evaluateAndNotify(
                         context = appContext,
                         settingsStore = settingsStore,
-                        snapshot = updatedSnap,
+                        snapshot = DashboardSnapshot(harakaPay = summary, isBackendReachable = true),
                         notificationDao = notificationDao,
                         usdToTzsRate = st.settings.exchangeRate.usdToTzsRate,
                     )

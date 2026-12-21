@@ -39,6 +39,8 @@ class SettingsStore(private val context: Context) {
         val LAST_NOTIFIED_HARAKAPAY_BAL = doublePreferencesKey("last_notified_harakapay_bal")
         val LAST_NOTIFIED_HARAKAPAY_COUNT = intPreferencesKey("last_notified_harakapay_count")
         val LAST_NOTIFIED_TOTAL_USERS = longPreferencesKey("last_notified_total_users")
+        val LAST_NOTIFIED_TODAY_VISITORS = longPreferencesKey("last_notified_today_visitors")
+        val LAST_NOTIFIED_TODAY_VIEWS = longPreferencesKey("last_notified_today_views")
         val LAST_NOTIFIED_REGISTERED = longPreferencesKey("last_notified_registered")
         val LAST_NOTIFIED_ACTIVE_NOW = longPreferencesKey("last_notified_active_now")
         val LAST_NOTIFIED_DATE_KEY = stringPreferencesKey("last_notified_date_key")
@@ -216,6 +218,8 @@ class SettingsStore(private val context: Context) {
         val harakaPayTotalBalanceTzs: Double = -1.0,
         val harakaPayCompletedCount: Int = -1,
         val totalUsers: Long = -1L,
+        val todayVisitors: Long = -1L,
+        val todayViews: Long = -1L,
         val registeredUsers: Long = -1L,
         val activeNow: Long = -1L,
     )
@@ -230,6 +234,8 @@ class SettingsStore(private val context: Context) {
                 harakaPayTotalBalanceTzs = prefs[Keys.LAST_NOTIFIED_HARAKAPAY_BAL] ?: -1.0,
                 harakaPayCompletedCount = prefs[Keys.LAST_NOTIFIED_HARAKAPAY_COUNT] ?: -1,
                 totalUsers = prefs[Keys.LAST_NOTIFIED_TOTAL_USERS] ?: -1L,
+                todayVisitors = prefs[Keys.LAST_NOTIFIED_TODAY_VISITORS] ?: -1L,
+                todayViews = prefs[Keys.LAST_NOTIFIED_TODAY_VIEWS] ?: -1L,
                 registeredUsers = prefs[Keys.LAST_NOTIFIED_REGISTERED] ?: -1L,
                 activeNow = prefs[Keys.LAST_NOTIFIED_ACTIVE_NOW] ?: -1L,
             )
@@ -245,6 +251,8 @@ class SettingsStore(private val context: Context) {
             prefs[Keys.LAST_NOTIFIED_HARAKAPAY_BAL] = baseline.harakaPayTotalBalanceTzs
             prefs[Keys.LAST_NOTIFIED_HARAKAPAY_COUNT] = baseline.harakaPayCompletedCount
             prefs[Keys.LAST_NOTIFIED_TOTAL_USERS] = baseline.totalUsers
+            prefs[Keys.LAST_NOTIFIED_TODAY_VISITORS] = baseline.todayVisitors
+            prefs[Keys.LAST_NOTIFIED_TODAY_VIEWS] = baseline.todayViews
             prefs[Keys.LAST_NOTIFIED_REGISTERED] = baseline.registeredUsers
             prefs[Keys.LAST_NOTIFIED_ACTIVE_NOW] = baseline.activeNow
         }

@@ -49,6 +49,9 @@ interface NotificationDao {
     @Query("DELETE FROM nelytics_notifications")
     suspend fun clearAll()
 
+    @Query("DELETE FROM nelytics_notifications WHERE eventKey LIKE 'users_%'")
+    suspend fun deleteLegacyFakeGrowthAlerts()
+
     @Query("SELECT * FROM nelytics_notifications WHERE isRead = 0 AND isImportant = 1 ORDER BY createdAtEpochMs DESC LIMIT 10")
     suspend fun getUnreadImportant(): List<NotificationEntity>
 
