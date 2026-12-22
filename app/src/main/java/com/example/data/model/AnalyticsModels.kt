@@ -387,6 +387,7 @@ data class DashboardSnapshot(
     val unity: UnityMonetizationSummary = UnityMonetizationSummary(),
     val adsterra: AdsterraMonetizationSummary = AdsterraMonetizationSummary(),
     val harakaPay: HarakaPaySummary = HarakaPaySummary(),
+    val gitHubReleases: GitHubReleasesSummary = GitHubReleasesSummary(),
     val website: WebsiteAnalyticsSummary = WebsiteAnalyticsSummary(),
     val technicalHealth: TechnicalHealthMetrics = TechnicalHealthMetrics(),
     val integrations: List<IntegrationSource> = defaultIntegrations(),

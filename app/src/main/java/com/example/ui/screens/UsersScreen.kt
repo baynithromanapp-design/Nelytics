@@ -12,11 +12,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Groups
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -94,6 +96,7 @@ fun UsersScreen(
     onSearchQueryChange: (String) -> Unit,
     onLookupUser: () -> Unit,
     onExportPdf: () -> Unit,
+    onNavigateRoute: (String) -> Unit = {},
 ) {
     var selectedTab by remember { mutableStateOf("Countries") }
     val snap = uiState.snapshot
@@ -199,6 +202,141 @@ fun UsersScreen(
                 appCount = appTotal,
                 title = "Platform share (Web vs App)",
             )
+        }
+
+        // Total APK Downloads bar (GitHub Releases: baynith1/Nelitv)
+        item {
+            val gh = snap.gitHubReleases
+            val totalDls = gh.totalApkDownloads
+            val firstDls = gh.firstTagApkDownloads.coerceAtLeast(0L)
+            val updateDls = gh.updateTagsApkDownloads.coerceAtLeast(0L)
+            val barTotal = (firstDls + updateDls).takeIf { it > 0L } ?: totalDls
+            val firstShare = if (barTotal > 0L) (firstDls.toFloat() / barTotal.toFloat()).coerceIn(0f, 1f) else 0f
+            val updateShare = if (barTotal > 0L) (updateDls.toFloat() / barTotal.toFloat()).coerceIn(0f, 1f) else 0f
+            val tagRangeLabel = when {
+                !gh.firstTag.isNullOrBlank() && !gh.latestTag.isNullOrBlank() && gh.firstTag != gh.latestTag ->
+                    "${gh.firstTag} → ${gh.latestTag}"
+                !gh.latestTag.isNullOrBlank() -> gh.latestTag
+                else -> gh.fullRepoName
+            }
+
+            ObsidianPanel(
+                onClick = { onNavigateRoute("releases") },
+                glowColor = if (gh.connected) CyanTelemetry else null,
+                modifier = Modifier.fillMaxWidth().testTag("users_total_download_bar"),
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(CyanTelemetry.copy(alpha = 0.16f)),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.Download,
+                                contentDescription = "Total APK downloads",
+                                tint = CyanTelemetry,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+                        Column {
+                            Text(
+                                text = "Total APK downloads",
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = InkPrimary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Text(
+                                text = if (gh.connected) {
+                                    "$tagRangeLabel • ${gh.updateReleasesCount} updates"
+                                } else {
+                                    "Tap to open ${gh.fullRepoName}"
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = if (gh.connected) MetricFormat.count(totalDls) else "—",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = CyanTelemetry,
+                        )
+                        Text(
+                            text = if (gh.connected) "${gh.totalReleases} tag(s)" else "GitHub",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = InkMuted,
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(10.dp))
+                // Segmented download bar: First Tag vs Update Tags
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(ObsidianElevated),
+                ) {
+                    if (gh.connected && barTotal > 0L) {
+                        if (firstDls > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(firstShare.coerceAtLeast(0.02f))
+                                    .height(10.dp)
+                                    .background(NelyticsGold),
+                            )
+                        }
+                        if (updateDls > 0L) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(updateShare.coerceAtLeast(0.02f))
+                                    .height(10.dp)
+                                    .background(CyanTelemetry),
+                            )
+                        }
+                    }
+                }
+                Spacer(modifier = Modifier.height(7.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = if (gh.connected) {
+                            "First tag (${gh.firstTag ?: "—"}): ${MetricFormat.count(firstDls)}"
+                        } else {
+                            "No GitHub release data yet"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = NelyticsGold,
+                    )
+                    Text(
+                        text = if (gh.connected) {
+                            "Updates: ${MetricFormat.count(updateDls)} DLs"
+                        } else {
+                            "Tap to sync →"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = CyanTelemetry,
+                    )
+                }
+            }
         }
 
         item {

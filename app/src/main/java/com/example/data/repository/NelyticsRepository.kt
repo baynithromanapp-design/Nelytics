@@ -12,6 +12,7 @@ import com.example.data.model.BackendSettings
 import com.example.data.model.CountryMetric
 import com.example.data.model.DashboardSnapshot
 import com.example.data.model.DateRangeFilter
+import com.example.data.model.GitHubReleasesSummary
 import com.example.data.model.HarakaPayCollectResult
 import com.example.data.model.HarakaPaySummary
 import com.example.data.model.HarakaPayTx
@@ -29,6 +30,7 @@ import com.example.data.model.VisitorPeriodSummary
 import com.example.data.model.WebsiteAnalyticsSummary
 import com.example.data.remote.DirectAdsterraClient
 import com.example.data.remote.DirectGa4AndAuthClient
+import com.example.data.remote.DirectGitHubReleasesClient
 import com.example.data.remote.DirectGoogleAuthClient
 import com.example.data.remote.DirectHarakaPayClient
 import com.example.data.remote.DirectUnityAdsClient
@@ -270,6 +272,10 @@ class NelyticsRepository(
                 fetchHarakaPaySummary(range, customStartIso, customEndIso)
             }
 
+            val gitHubDef = async {
+                fetchGitHubReleases()
+            }
+
             val periodsDef = if (account != null && settings.directGa4PropertyId.isNotBlank()) {
                 async { DirectGa4AndAuthClient.fetchVisitorPeriodSummary(settings.directGa4PropertyId, account) }
             } else null
@@ -285,6 +291,7 @@ class NelyticsRepository(
             val periodsRes = periodsDef?.await()
             val authRes = authDef?.await()
             val harakaSummary = harakaDef.await()
+            val gitHubSummary = gitHubDef.await()
 
             unityRes?.exceptionOrNull()?.let { errors += "Unity Ads: ${it.localizedMessage}" }
             adsterraRes?.exceptionOrNull()?.let { errors += "Adsterra: ${it.localizedMessage}" }
@@ -322,7 +329,7 @@ class NelyticsRepository(
                 loadLatestVisitorHistory()
             }
 
-            val anyConnected = unityData != null || adsterraData != null || ga4Data != null || webGa4Data != null || authData != null || harakaSummary.connected || fetchedPeriods != null
+            val anyConnected = unityData != null || adsterraData != null || ga4Data != null || webGa4Data != null || authData != null || harakaSummary.connected || gitHubSummary.connected || fetchedPeriods != null
             if (anyConnected) {
                 settingsStore.saveLastSync(nowMs)
             }
@@ -570,6 +577,7 @@ class NelyticsRepository(
                 unity = unityData?.summary ?: UnityMonetizationSummary(),
                 adsterra = adsterraData ?: AdsterraMonetizationSummary(apiConfigured = adsterraKey.isNotBlank()),
                 harakaPay = harakaSummary,
+                gitHubReleases = gitHubSummary,
                 website = websiteSummary,
                 integrations = integrations,
                 isBackendReachable = anyConnected,
@@ -866,6 +874,20 @@ class NelyticsRepository(
             errorMessage = balanceRes.exceptionOrNull()?.localizedMessage,
             syncedAtMs = if (bal != null) nowMs else null,
         )
+    }
+
+    suspend fun fetchGitHubReleases(): GitHubReleasesSummary = withContext(Dispatchers.IO) {
+        DirectGitHubReleasesClient.fetchReleases(
+            owner = DirectGitHubReleasesClient.DEFAULT_OWNER,
+            repo = DirectGitHubReleasesClient.DEFAULT_REPO,
+        ).getOrElse { err ->
+            GitHubReleasesSummary(
+                owner = DirectGitHubReleasesClient.DEFAULT_OWNER,
+                repo = DirectGitHubReleasesClient.DEFAULT_REPO,
+                connected = false,
+                errorMessage = err.localizedMessage ?: "Failed to load GitHub releases.",
+            )
+        }
     }
 
     suspend fun verifyHarakaPayOrder(orderId: String): Result<HarakaPayTx> = withContext(Dispatchers.IO) {

@@ -26,6 +26,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonetizationOn
+import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -46,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.export.ReportType
 import com.example.data.local.PayoutRecordEntity
@@ -98,18 +100,51 @@ fun MonetizationScreen(
 
     val unity = uiState.snapshot.unity
     val adsterra = uiState.snapshot.adsterra
+    val hp = uiState.snapshot.harakaPay
     val rate = uiState.settings.exchangeRate
+    val fxRate = rate.usdToTzsRate.coerceAtLeast(1.0)
     val showTzs = uiState.showCurrencyInTzs
     val totalLedgerReported = uiState.payouts.sumOf { it.reportedRevenueUsd }
     val totalLedgerReceived = uiState.payouts.sumOf { it.receivedAmountUsd }
     val totalLedgerDiff = totalLedgerReported - totalLedgerReceived
 
-    val combinedToday = sumNullable(unity.revenueTodayUsd, adsterra.revenueTodayUsd)
-    val combined7d = sumNullable(unity.revenueLast7dUsd, adsterra.revenueLast7dUsd)
-    val combined30d = sumNullable(unity.revenueLast30dUsd, adsterra.revenueLast30dUsd)
-    val combinedThisMonth = sumNullable(unity.revenueThisMonthUsd, adsterra.revenueThisMonthUsd)
-    val combinedAll = sumNullable(unity.revenueAllTimeUsd, adsterra.revenueAllTimeUsd)
+    val hpTotalBalTzs: Double? = if (hp.walletBalanceTzs != null || hp.floatBalanceTzs != null) {
+        (hp.walletBalanceTzs ?: 0.0) + (hp.floatBalanceTzs ?: 0.0)
+    } else null
+    val hpActive = hpTotalBalTzs != null || hp.apiConfigured || hp.connected || hp.completedCount > 0 || hp.thisMonthTzs > 0.0 || hp.allTimeTzs > 0.0
+    val hpRealMtdTzs: Double? = when {
+        hpTotalBalTzs != null -> maxOf(hpTotalBalTzs, hp.thisMonthTzs)
+        hp.thisMonthTzs > 0.0 -> hp.thisMonthTzs
+        hpActive -> 0.0
+        else -> null
+    }
+    val hpReal30dTzs: Double? = when {
+        hpTotalBalTzs != null -> maxOf(hpTotalBalTzs, hp.last30dTzs)
+        hp.last30dTzs > 0.0 -> hp.last30dTzs
+        hpActive -> 0.0
+        else -> null
+    }
+    val hpRealAllTzs: Double? = when {
+        hpTotalBalTzs != null -> maxOf(hpTotalBalTzs, hp.allTimeTzs)
+        hp.allTimeTzs > 0.0 -> hp.allTimeTzs
+        hpActive -> 0.0
+        else -> null
+    }
+    val hpTodayUsd: Double? = if (hpActive) hp.todayTzs / fxRate else null
+    val hp7dUsd: Double? = if (hpActive) hp.thisWeekTzs / fxRate else null
+    val hp30dUsd: Double? = hpReal30dTzs?.let { it / fxRate }
+    val hpMonthUsd: Double? = hpRealMtdTzs?.let { it / fxRate }
+    val hpAllUsd: Double? = hpRealAllTzs?.let { it / fxRate }
+
+    val combinedToday = sumNullable(unity.revenueTodayUsd, adsterra.revenueTodayUsd, hpTodayUsd)
+    val combined7d = sumNullable(unity.revenueLast7dUsd, adsterra.revenueLast7dUsd, hp7dUsd)
+    val combined30d = sumNullable(unity.revenueLast30dUsd, adsterra.revenueLast30dUsd, hp30dUsd)
+    val combinedThisMonth = sumNullable(unity.revenueThisMonthUsd, adsterra.revenueThisMonthUsd, hpMonthUsd)
+    val combinedAll = sumNullable(unity.revenueAllTimeUsd, adsterra.revenueAllTimeUsd, hpAllUsd)
     val combinedImpressions = sumNullableLong(unity.totalImpressions, adsterra.totalImpressions)
+    val formatTzsExact: (Double?) -> String = { v ->
+        if (v == null) "—" else String.format(Locale.US, "TZS %,.0f", v)
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize().testTag("monetization_screen"),
@@ -188,10 +223,84 @@ fun MonetizationScreen(
                 }
             }
             item {
+                ObsidianPanel(
+                    onClick = { selectedProvider = "HarakaPay" },
+                    glowColor = if (hp.connected) NelyticsGold else null,
+                    modifier = Modifier.fillMaxWidth().testTag("combined_harakapay_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(NelyticsGold.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Payments,
+                                    contentDescription = "HarakaPay Direct",
+                                    tint = NelyticsGold,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "HarakaPay Direct (TZ)",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = when {
+                                        hpTotalBalTzs != null -> {
+                                            val w = String.format(Locale.US, "%,.0f", hp.walletBalanceTzs ?: 0.0)
+                                            val f = String.format(Locale.US, "%,.0f", hp.floatBalanceTzs ?: 0.0)
+                                            "Wallet $w + Float $f TZS"
+                                        }
+                                        hp.apiConfigured -> "Tap to open HarakaPay details"
+                                        else -> "Awaiting HARAKAPAY_API_KEY"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = when {
+                                    hpRealMtdTzs == null -> "—"
+                                    showTzs -> formatTzsExact(hpRealMtdTzs)
+                                    else -> MetricFormat.usd(hpMonthUsd)
+                                },
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = NelyticsGold,
+                            )
+                            Text(
+                                text = if (showTzs) "Real TZS" else "USD est. • tap",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkMuted,
+                            )
+                        }
+                    }
+                }
+            }
+            item {
                 ObsidianPanel {
                     SectionHeader(
                         title = "Combined earnings",
-                        subtitle = "Unity Ads (App) + Adsterra (Website)",
+                        subtitle = "Unity Ads + Adsterra + HarakaPay (TZ)",
                     )
                     Spacer(modifier = Modifier.height(6.dp))
                     MetricStatRow("Today", MetricFormat.currency(combinedToday, showTzs, rate), NelyticsEmerald)
@@ -212,7 +321,51 @@ fun MonetizationScreen(
                     MetricStatRow("Unity Fill Rate", MetricFormat.percent(unity.fillRatePct), NelyticsEmerald)
                     MetricStatRow("Adsterra (NeliPlay Website)", MetricFormat.currency(if (adsterra.apiConfigured) adsterra.revenueLast30dUsd else null, showTzs, rate), NelyticsGold)
                     MetricStatRow("Adsterra Avg CPM", MetricFormat.usd(if (adsterra.apiConfigured) adsterra.avgCpmUsd else null, decimals = 3), NelyticsGold)
-                    MetricStatRow("Adsterra Avg CTR", MetricFormat.percent(if (adsterra.apiConfigured) adsterra.avgCtrPct else null, decimals = 2), CyanTelemetry, showDivider = false)
+                    MetricStatRow("Adsterra Avg CTR", MetricFormat.percent(if (adsterra.apiConfigured) adsterra.avgCtrPct else null, decimals = 2), CyanTelemetry)
+                    MetricStatRow(
+                        "HarakaPay Direct (TZ)",
+                        when {
+                            hpReal30dTzs == null -> "—"
+                            showTzs -> formatTzsExact(hpReal30dTzs)
+                            else -> "${MetricFormat.usd(hp30dUsd)} (${formatTzsExact(hpReal30dTzs)})"
+                        },
+                        NelyticsGold,
+                        showDivider = false,
+                    )
+                }
+            }
+            item {
+                ObsidianPanel(
+                    onClick = { selectedProvider = "HarakaPay" },
+                    borderColor = NelyticsGold.copy(alpha = 0.35f),
+                    modifier = Modifier.fillMaxWidth().testTag("combined_harakapay_section"),
+                ) {
+                    SectionHeader(
+                        title = "HarakaPay (TZ) breakdown",
+                        subtitle = if (hp.connected) "Live mobile money earnings • tap to manage" else "Tap to connect or verify orders",
+                        actionLabel = "Open",
+                        onActionClick = { selectedProvider = "HarakaPay" },
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    MetricStatRow("Wallet Balance", formatTzsExact(hp.walletBalanceTzs), NelyticsEmerald)
+                    MetricStatRow("Float Balance", formatTzsExact(hp.floatBalanceTzs), CyanTelemetry)
+                    MetricStatRow(
+                        "Total Balance (Wallet + Float)",
+                        when {
+                            hpTotalBalTzs == null -> "—"
+                            showTzs -> formatTzsExact(hpTotalBalTzs)
+                            else -> "${formatTzsExact(hpTotalBalTzs)} (${MetricFormat.usd(hpTotalBalTzs / fxRate)})"
+                        },
+                        NelyticsGold,
+                    )
+                    MetricStatRow("This Month (Completed)", formatTzsExact(if (hpActive) hp.thisMonthTzs else null), NelyticsEmerald)
+                    MetricStatRow("All-Time (Completed)", formatTzsExact(if (hpActive) hp.allTimeTzs else null), CyanTelemetry)
+                    MetricStatRow(
+                        "Completed Orders",
+                        if (hpActive) "${hp.completedCount} (${hp.uniqueCompletedPayers} payers)" else "—",
+                        InkPrimary,
+                        showDivider = false,
+                    )
                 }
             }
             item {
@@ -829,8 +982,10 @@ private fun PayoutEditorDialog(
     )
 }
 
-private fun sumNullable(a: Double?, b: Double?): Double? =
-    if (a == null && b == null) null else (a ?: 0.0) + (b ?: 0.0)
+private fun sumNullable(vararg values: Double?): Double? {
+    val nonNull = values.filterNotNull()
+    return if (nonNull.isEmpty()) null else nonNull.sum()
+}
 
 private fun sumNullableLong(a: Long?, b: Long?): Long? =
     if (a == null && b == null) null else (a ?: 0L) + (b ?: 0L)

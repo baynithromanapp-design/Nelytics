@@ -27,6 +27,7 @@ import androidx.compose.material.icons.rounded.MonetizationOn
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.PhoneAndroid
 import androidx.compose.material.icons.rounded.Public
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -459,6 +460,75 @@ fun OverviewScreen(
                             )
                             Text(
                                 text = if (showTzs) "Total (TZS)" else "Total (USD est.)",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = InkMuted,
+                            )
+                        }
+                    }
+                }
+
+                // Row 5: GitHub APK Releases (baynith1/Nelitv — first tag to latest tag)
+                val gh = snap.gitHubReleases
+                ObsidianPanel(
+                    onClick = { onNavigateRoute("releases") },
+                    glowColor = if (gh.connected) CyanTelemetry else null,
+                    modifier = Modifier.fillMaxWidth().testTag("dashboard_github_releases_card"),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(CyanTelemetry.copy(alpha = 0.16f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.SystemUpdate,
+                                    contentDescription = "APK Releases",
+                                    tint = CyanTelemetry,
+                                    modifier = Modifier.size(22.dp),
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = "APK Releases (${gh.fullRepoName})",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = InkPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Text(
+                                    text = if (gh.connected && !gh.firstTag.isNullOrBlank() && !gh.latestTag.isNullOrBlank()) {
+                                        "${gh.firstTag} → ${gh.latestTag} • ${gh.updateReleasesCount} updates"
+                                    } else if (!gh.errorMessage.isNullOrBlank()) {
+                                        "Tap to retry GitHub sync"
+                                    } else {
+                                        "Total APK downloads from GitHub tags"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = InkSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        Column(horizontalAlignment = Alignment.End) {
+                            Text(
+                                text = if (gh.connected) MetricFormat.count(gh.totalApkDownloads) else "—",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                color = CyanTelemetry,
+                            )
+                            Text(
+                                text = "Total APK DLs",
                                 style = MaterialTheme.typography.labelSmall,
                                 color = InkMuted,
                             )

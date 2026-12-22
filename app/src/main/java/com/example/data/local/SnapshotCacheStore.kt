@@ -11,6 +11,9 @@ import com.example.data.model.CountryMetric
 import com.example.data.model.DashboardSnapshot
 import com.example.data.model.DateRangeFilter
 import com.example.data.model.DeviceMetric
+import com.example.data.model.GitHubApkAsset
+import com.example.data.model.GitHubReleaseItem
+import com.example.data.model.GitHubReleasesSummary
 import com.example.data.model.LiveActivityEvent
 import com.example.data.model.OverviewMetrics
 import com.example.data.model.RealtimeCountryActive
@@ -55,6 +58,7 @@ class SnapshotCacheStore(context: Context) {
                 .put("retention", encodeRetention(snapshot.retention))
                 .put("unity", encodeUnity(snapshot.unity))
                 .put("adsterra", encodeAdsterra(snapshot.adsterra))
+                .put("gitHubReleases", encodeGitHubReleases(snapshot.gitHubReleases))
                 .put("website", encodeWebsite(snapshot.website))
 
             val tmp = File(cacheFile.parentFile, "${cacheFile.name}.tmp")
@@ -89,6 +93,7 @@ class SnapshotCacheStore(context: Context) {
             retention = root.optJSONObject("retention")?.let(::decodeRetention) ?: RetentionMetrics(),
             unity = root.optJSONObject("unity")?.let(::decodeUnity) ?: UnityMonetizationSummary(),
             adsterra = root.optJSONObject("adsterra")?.let(::decodeAdsterra) ?: AdsterraMonetizationSummary(),
+            gitHubReleases = root.optJSONObject("gitHubReleases")?.let(::decodeGitHubReleases) ?: GitHubReleasesSummary(),
             website = root.optJSONObject("website")?.let(::decodeWebsite) ?: WebsiteAnalyticsSummary(),
             isBackendReachable = true,
             lastUpdatedEpochMs = updated,
@@ -575,5 +580,107 @@ class SnapshotCacheStore(context: Context) {
         cities = w.optJSONArray("cities")?.let(::decodeCities).orEmpty(),
         topPages = w.optJSONArray("topPages")?.let(::decodeContent).orEmpty(),
         devices = w.optJSONArray("devices")?.let(::decodeDevices).orEmpty(),
+    )
+
+    private fun encodeGitHubReleases(g: GitHubReleasesSummary): JSONObject = JSONObject()
+        .put("owner", g.owner)
+        .put("repo", g.repo)
+        .put("connected", g.connected)
+        .put("totalReleases", g.totalReleases)
+        .put("updateReleasesCount", g.updateReleasesCount)
+        .put("firstTag", g.firstTag ?: JSONObject.NULL)
+        .put("firstTagPublishedIso", g.firstTagPublishedIso ?: JSONObject.NULL)
+        .put("firstTagApkDownloads", g.firstTagApkDownloads)
+        .put("latestTag", g.latestTag ?: JSONObject.NULL)
+        .put("latestTagPublishedIso", g.latestTagPublishedIso ?: JSONObject.NULL)
+        .put("latestTagApkDownloads", g.latestTagApkDownloads)
+        .put("topTag", g.topTag ?: JSONObject.NULL)
+        .put("topTagApkDownloads", g.topTagApkDownloads)
+        .put("totalApkDownloads", g.totalApkDownloads)
+        .put("updateTagsApkDownloads", g.updateTagsApkDownloads)
+        .put("totalAllAssetDownloads", g.totalAllAssetDownloads)
+        .put("lastSyncedEpochMs", g.lastSyncedEpochMs ?: JSONObject.NULL)
+        .put("downloadSeries", encodePoints(g.downloadSeries))
+        .put(
+            "releases",
+            JSONArray().apply {
+                g.releases.forEach { r ->
+                    put(
+                        JSONObject()
+                            .put("tag", r.tagName)
+                            .put("name", r.releaseName)
+                            .put("pub", r.publishedAtIso)
+                            .put("pre", r.isPrerelease)
+                            .put("first", r.isFirstTag)
+                            .put("latest", r.isLatestTag)
+                            .put("url", r.htmlUrl)
+                            .put("apkDl", r.apkDownloads)
+                            .put("allDl", r.allAssetDownloads)
+                            .put(
+                                "assets",
+                                JSONArray().apply {
+                                    r.apkAssets.forEach { a ->
+                                        put(
+                                            JSONObject()
+                                                .put("n", a.name)
+                                                .put("dl", a.downloadCount)
+                                                .put("sz", a.sizeBytes)
+                                                .put("u", a.downloadUrl),
+                                        )
+                                    }
+                                },
+                            ),
+                    )
+                }
+            },
+        )
+
+    private fun decodeGitHubReleases(g: JSONObject): GitHubReleasesSummary = GitHubReleasesSummary(
+        owner = g.optString("owner", "baynith1"),
+        repo = g.optString("repo", "Nelitv"),
+        connected = g.optBoolean("connected", false),
+        totalReleases = g.optInt("totalReleases", 0),
+        updateReleasesCount = g.optInt("updateReleasesCount", 0),
+        firstTag = g.optStringOrNull("firstTag"),
+        firstTagPublishedIso = g.optStringOrNull("firstTagPublishedIso"),
+        firstTagApkDownloads = g.optLong("firstTagApkDownloads", 0L),
+        latestTag = g.optStringOrNull("latestTag"),
+        latestTagPublishedIso = g.optStringOrNull("latestTagPublishedIso"),
+        latestTagApkDownloads = g.optLong("latestTagApkDownloads", 0L),
+        topTag = g.optStringOrNull("topTag"),
+        topTagApkDownloads = g.optLong("topTagApkDownloads", 0L),
+        totalApkDownloads = g.optLong("totalApkDownloads", 0L),
+        updateTagsApkDownloads = g.optLong("updateTagsApkDownloads", 0L),
+        totalAllAssetDownloads = g.optLong("totalAllAssetDownloads", 0L),
+        lastSyncedEpochMs = g.optLongOrNull("lastSyncedEpochMs"),
+        downloadSeries = g.optJSONArray("downloadSeries")?.let(::decodePoints).orEmpty(),
+        releases = g.optJSONArray("releases")?.let { arr ->
+            (0 until arr.length()).map { i ->
+                val o = arr.getJSONObject(i)
+                val assets = o.optJSONArray("assets")?.let { aArr ->
+                    (0 until aArr.length()).map { j ->
+                        val ao = aArr.getJSONObject(j)
+                        GitHubApkAsset(
+                            name = ao.optString("n"),
+                            downloadCount = ao.optLong("dl", 0L),
+                            sizeBytes = ao.optLong("sz", 0L),
+                            downloadUrl = ao.optString("u"),
+                        )
+                    }
+                }.orEmpty()
+                GitHubReleaseItem(
+                    tagName = o.optString("tag"),
+                    releaseName = o.optString("name"),
+                    publishedAtIso = o.optString("pub"),
+                    isPrerelease = o.optBoolean("pre", false),
+                    isFirstTag = o.optBoolean("first", false),
+                    isLatestTag = o.optBoolean("latest", false),
+                    htmlUrl = o.optString("url"),
+                    apkDownloads = o.optLong("apkDl", 0L),
+                    allAssetDownloads = o.optLong("allDl", 0L),
+                    apkAssets = assets,
+                )
+            }
+        }.orEmpty(),
     )
 }

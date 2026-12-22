@@ -29,6 +29,7 @@ import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Payments
 import androidx.compose.material.icons.rounded.Public
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Timeline
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -74,6 +75,7 @@ fun MoreHubScreen(
         HubItem("notifications", "Notifications Center", "HarakaPay, Revenue & Audience alert history", Icons.Rounded.Notifications, NelyticsEmerald),
         HubItem("notification_settings", "Notification Settings", "Lock screen, floating banner, sound & reboot", Icons.Rounded.NotificationsActive, NeliCyan),
         HubItem("harakapay", "HarakaPay Direct (TZ)", "Mobile money wallet, completed orders & USSD collect", Icons.Rounded.Payments, NelyticsEmerald),
+        HubItem("releases", "APK Releases (GitHub)", "Total APK downloads & updates (baynith1/Nelitv)", Icons.Rounded.SystemUpdate, NelyticsEmerald),
         HubItem("website", "Website & Adsterra", "NeliPlay web traffic, domains & Adsterra earnings", Icons.Rounded.Language, NeliOrange),
         HubItem("countries", "Country Analytics", "World map, TZ, KE, UG & rankings", Icons.Rounded.Public, NeliCyan),
         HubItem("devices", "Devices & App Versions", "Manufacturers, OS & outdated builds", Icons.Rounded.Devices, NeliBlue),

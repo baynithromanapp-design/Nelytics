@@ -51,6 +51,7 @@ data class NelyticsUiState(
     val isRateLimitedCooling: Boolean = false,
     val rateLimitSecondsRemaining: Int = 0,
     val isHarakaPayBusy: Boolean = false,
+    val isGitHubBusy: Boolean = false,
     val harakaPayFeedback: String? = null,
     val harakaPayFeedbackOk: Boolean? = null,
     val notifications: List<com.example.data.local.NotificationEntity> = emptyList(),
@@ -338,6 +339,11 @@ class NelyticsViewModel(
             unity = mergedUnity,
             adsterra = mergedAdsterra,
             website = mergedWebsite,
+            gitHubReleases = if (fresh.gitHubReleases.connected || !previous.gitHubReleases.connected) {
+                fresh.gitHubReleases
+            } else {
+                previous.gitHubReleases.copy(errorMessage = fresh.gitHubReleases.errorMessage)
+            },
             isBackendReachable = fresh.isBackendReachable || previous.isBackendReachable,
             lastUpdatedEpochMs = fresh.lastUpdatedEpochMs ?: previous.lastUpdatedEpochMs,
         )
@@ -837,6 +843,37 @@ class NelyticsViewModel(
                         usdToTzsRate = st.settings.exchangeRate.usdToTzsRate,
                     )
                 }
+            }
+        }
+    }
+
+    fun refreshGitHubReleasesOnly() {
+        if (_uiState.value.isGitHubBusy) return
+        viewModelScope.launch {
+            _uiState.update { it.copy(isGitHubBusy = true) }
+            val fresh = repository.fetchGitHubReleases()
+            var toCache: DashboardSnapshot? = null
+            _uiState.update { state ->
+                val prev = state.snapshot.gitHubReleases
+                val nextGitHub = if (fresh.connected || !prev.connected) {
+                    fresh
+                } else {
+                    prev.copy(errorMessage = fresh.errorMessage)
+                }
+                val nextSnap = state.snapshot.copy(gitHubReleases = nextGitHub)
+                toCache = nextSnap
+                state.copy(
+                    snapshot = nextSnap,
+                    isGitHubBusy = false,
+                    snackbarMessage = when {
+                        fresh.connected -> "GitHub synced: ${fresh.totalReleases} releases (${fresh.totalApkDownloads} APK DLs)"
+                        !fresh.errorMessage.isNullOrBlank() -> "GitHub: ${fresh.errorMessage}"
+                        else -> "Unable to sync GitHub releases."
+                    },
+                )
+            }
+            toCache?.let { snap ->
+                withContext(Dispatchers.IO) { snapshotCache.save(snap) }
             }
         }
     }

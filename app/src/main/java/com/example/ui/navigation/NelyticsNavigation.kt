@@ -48,6 +48,7 @@ import com.example.ui.screens.ContentScreen
 import com.example.ui.screens.CountryScreen
 import com.example.ui.screens.DevicesScreen
 import com.example.ui.screens.DownloadsScreen
+import com.example.ui.screens.GitHubReleasesScreen
 import com.example.ui.screens.HarakaPayScreen
 import com.example.ui.screens.LiveMonitorScreen
 import com.example.ui.screens.MonetizationScreen
@@ -132,6 +133,7 @@ fun NelyticsApp(viewModel: NelyticsViewModel) {
         }
         "revenue" -> "Earn Center" to "HarakaPay • Unity • Adsterra"
         "harakapay" -> "HarakaPay (TZ)" to "Direct Payments • Completed Only"
+        "releases" -> "APK Releases" to "baynith1/Nelitv • GitHub"
         "website" -> "NeliPlay Website" to "Traffic & Adsterra"
         "more" -> "Modules" to "NeliPlay Suite"
         "countries" -> "Country Analytics" to "App & Web Priority"
@@ -279,6 +281,7 @@ fun NelyticsApp(viewModel: NelyticsViewModel) {
                         onSearchQueryChange = viewModel::updateUserSearchQuery,
                         onLookupUser = viewModel::lookupUser,
                         onExportPdf = { viewModel.exportPdfReport(context, ReportType.USERS) },
+                        onNavigateRoute = navigateTo,
                     )
                 }
                 composable(BottomNavTab.LIVE.route) {
@@ -312,6 +315,12 @@ fun NelyticsApp(viewModel: NelyticsViewModel) {
                         onCollectPayment = viewModel::collectHarakaPayPayment,
                         onSyncHarakaPay = viewModel::refreshHarakaPayOnly,
                         onExportPdf = { viewModel.exportPdfReport(context, ReportType.HARAKAPAY_EARNINGS) },
+                    )
+                }
+                composable("releases") {
+                    GitHubReleasesScreen(
+                        uiState = uiState,
+                        onRefresh = viewModel::refreshGitHubReleasesOnly,
                     )
                 }
                 composable(BottomNavTab.MORE.route) {
