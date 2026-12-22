@@ -162,6 +162,7 @@ fun NelyticsApp(viewModel: NelyticsViewModel) {
         "content" -> ReportType.CONTENT
         "search" -> ReportType.SEARCH
         "downloads" -> ReportType.DOWNLOADS
+        "releases" -> ReportType.APK_RELEASES_DOWNLOADS
         "retention" -> ReportType.RETENTION
         else -> null
     }
@@ -321,6 +322,7 @@ fun NelyticsApp(viewModel: NelyticsViewModel) {
                     GitHubReleasesScreen(
                         uiState = uiState,
                         onRefresh = viewModel::refreshGitHubReleasesOnly,
+                        onExportPdf = { viewModel.exportPdfReport(context, ReportType.APK_RELEASES_DOWNLOADS) },
                     )
                 }
                 composable(BottomNavTab.MORE.route) {

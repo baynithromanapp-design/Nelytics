@@ -39,6 +39,7 @@ enum class ReportType(val label: String, val description: String) {
     CONTENT("Content Performance", "Movies, series, pages & playback milestones"),
     SEARCH("Search Analytics", "Top queries, zero-result titles & conversion"),
     DOWNLOADS("Download Analytics", "Attempts, successes, failures & rewarded unlocks"),
+    APK_RELEASES_DOWNLOADS("Total NeliPlay App Downloads", "GitHub APK releases, total downloads from first tag to latest & updates"),
     RETENTION("Retention & Engagement", "D1/D7/D30 cohorts, DAU/MAU ratio & session duration"),
 }
 
@@ -161,6 +162,20 @@ object ReportExporter {
                 PdfKpi("PAGE VIEWS", fmt(web.pageViews), "Events ${fmt(web.eventCount)}"),
                 PdfKpi("ADSTERRA", fmtUsd(if (adsterra.apiConfigured) adsterra.selectedPeriodRevenueUsd else null), "Web ads"),
             )
+            ReportType.APK_RELEASES_DOWNLOADS -> {
+                val gh = snapshot.gitHubReleases
+                val span = when {
+                    !gh.firstTag.isNullOrBlank() && !gh.latestTag.isNullOrBlank() && gh.firstTag != gh.latestTag ->
+                        "${gh.firstTag} → ${gh.latestTag}"
+                    !gh.latestTag.isNullOrBlank() -> gh.latestTag
+                    else -> gh.fullRepoName
+                }
+                listOf(
+                    PdfKpi("TOTAL APK DLs", if (gh.connected) String.format(Locale.US, "%,d", gh.totalApkDownloads) else "UNAVAILABLE", span),
+                    PdfKpi("UPDATE RELEASES", if (gh.connected) gh.updateReleasesCount.toString() else "UNAVAILABLE", if (gh.connected) "${String.format(Locale.US, "%,d", gh.updateTagsApkDownloads)} update DLs" else "After first tag"),
+                    PdfKpi("TOP TAG", gh.topTag ?: "—", if (gh.connected) "${String.format(Locale.US, "%,d", gh.topTagApkDownloads)} APK DLs" else "Most downloaded"),
+                )
+            }
             else -> listOf(
                 PdfKpi("TOTAL EARNINGS", fmtUsd(totalEarningsMtdUsd), fmtTzs(totalEarningsMtdUsd, exchangeRate)),
                 PdfKpi(
@@ -248,6 +263,80 @@ object ReportExporter {
         out += PdfBlock.Row("Country Filter", countryFilter ?: "All Countries")
         out += PdfBlock.Row("Generated At", SimpleDateFormat("yyyy-MM-dd HH:mm:ss 'UTC'", Locale.US).format(Date()))
         out += PdfBlock.Row("Data Source Status", if (snapshot.isBackendReachable) "CONNECTED (Live API)" else "DISCONNECTED")
+
+        if (type == ReportType.APK_RELEASES_DOWNLOADS || type == ReportType.COMPLETE) {
+            val gh = snapshot.gitHubReleases
+            val span = when {
+                !gh.firstTag.isNullOrBlank() && !gh.latestTag.isNullOrBlank() && gh.firstTag != gh.latestTag ->
+                    "${gh.firstTag} → ${gh.latestTag}"
+                !gh.latestTag.isNullOrBlank() -> gh.latestTag
+                else -> "UNAVAILABLE"
+            }
+            out += PdfBlock.Section("NeliPlay APK Download Summary")
+            out += PdfBlock.Row("GitHub Repository", gh.fullRepoName)
+            out += PdfBlock.Row("Sync Status", if (gh.connected) "CONNECTED (GitHub Releases API)" else (gh.errorMessage ?: "UNAVAILABLE"))
+            out += PdfBlock.Row("Tag Span (First → Latest)", span)
+            out += PdfBlock.Row(
+                "Total APK Downloads (All Tags)",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.totalApkDownloads) else "UNAVAILABLE",
+                highlight = true,
+            )
+            out += PdfBlock.Row("Total Published Releases", if (gh.connected) gh.totalReleases.toString() else "UNAVAILABLE")
+            out += PdfBlock.Row(
+                "Update Releases (After First Tag)",
+                if (gh.connected) gh.updateReleasesCount.toString() else "UNAVAILABLE",
+                highlight = true,
+            )
+            out += PdfBlock.Row(
+                "Update Tag APK Downloads",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.updateTagsApkDownloads) else "UNAVAILABLE",
+            )
+            out += PdfBlock.Row(
+                "First Tag (${gh.firstTag ?: "—"}) Downloads",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.firstTagApkDownloads) else "UNAVAILABLE",
+            )
+            out += PdfBlock.Row(
+                "Latest Tag (${gh.latestTag ?: "—"}) Downloads",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.latestTagApkDownloads) else "UNAVAILABLE",
+                highlight = true,
+            )
+            out += PdfBlock.Row(
+                "Top Tag (${gh.topTag ?: "—"}) Downloads",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.topTagApkDownloads) else "UNAVAILABLE",
+            )
+            out += PdfBlock.Row(
+                "All Release Asset Downloads",
+                if (gh.connected) String.format(Locale.US, "%,d", gh.totalAllAssetDownloads) else "UNAVAILABLE",
+            )
+            out += PdfBlock.Row("Measurement Note", "GitHub counts every .apk download (fresh + updates)")
+
+            if (gh.releases.isNotEmpty()) {
+                out += PdfBlock.Section("Release Tags Breakdown (${gh.releases.size})")
+                gh.releases.forEach { rel ->
+                    val flags = buildList {
+                        if (rel.isLatestTag) add("LATEST")
+                        if (rel.isFirstTag) add("FIRST")
+                        if (rel.isPrerelease) add("PRE")
+                    }.joinToString(", ")
+                    val pubDate = rel.publishedAtIso.take(10).ifBlank { "—" }
+                    val tagLabel = if (flags.isNotEmpty()) "${rel.tagName} ($flags) • $pubDate" else "${rel.tagName} • $pubDate"
+                    out += PdfBlock.Row(
+                        tagLabel,
+                        String.format(Locale.US, "%,d APK DLs", rel.apkDownloads),
+                        highlight = rel.isLatestTag,
+                    )
+                    rel.apkAssets.forEach { asset ->
+                        val sizeMb = String.format(Locale.US, "%.1f MB", asset.sizeBytes / (1024.0 * 1024.0))
+                        out += PdfBlock.Row(
+                            "  ↳ ${asset.name} ($sizeMb)",
+                            String.format(Locale.US, "%,d DLs", asset.downloadCount),
+                        )
+                    }
+                }
+            } else {
+                out += PdfBlock.Row("Release Tags", "No published GitHub releases loaded yet.")
+            }
+        }
 
         if (type == ReportType.DASHBOARD_SUMMARY || type == ReportType.COMPLETE) {
             out += PdfBlock.Section("Executive Audience & Revenue")
@@ -584,6 +673,10 @@ object ReportExporter {
         BitmapFactory.decodeResource(context.resources, R.drawable.nelytics_green_n_icon_1797690972816)
     }.getOrNull()
 
+    private fun loadNeliPlayLogoBitmap(context: Context): Bitmap? = runCatching {
+        BitmapFactory.decodeResource(context.resources, R.drawable.neliplay_logo_n)
+    }.getOrNull()
+
     private fun loadNeliPlayWatermarkBitmap(context: Context): Bitmap? = runCatching {
         BitmapFactory.decodeResource(context.resources, R.drawable.neliplay_wordmark_watermark)
     }.getOrNull()
@@ -602,6 +695,7 @@ object ReportExporter {
         val blocks = buildStructuredBlocks(type, snapshot, exchangeRate, payouts, countryFilter, appPropertyId)
         val kpis = buildKpis(type, snapshot, exchangeRate, appPropertyId)
         val logoBitmap = loadLogoBitmap(context)
+        val neliPlayLogoBitmap = loadNeliPlayLogoBitmap(context)
         val neliPlayBitmap = loadNeliPlayWatermarkBitmap(context)
 
         val pageWidth = 595
@@ -612,13 +706,13 @@ object ReportExporter {
         // Pre-paginate blocks keeping clear space above the bottom NeliPlay watermark + footer
         val pagesBlocks = mutableListOf<List<PdfBlock>>()
         var currentList = mutableListOf<PdfBlock>()
-        var simY = 200f // Page 1 starts lower (full hero header + KPI strip)
+        var simY = 208f // Page 1 starts lower (dual-logo hero header + KPI strip)
         blocks.forEach { blk ->
             val h = if (blk is PdfBlock.Section) 32f else 22f
             if (simY + h > pageHeight - 168f && currentList.isNotEmpty()) {
                 pagesBlocks += currentList
                 currentList = mutableListOf()
-                simY = 86f
+                simY = 90f
             }
             currentList += blk
             simY += h
@@ -766,43 +860,80 @@ object ReportExporter {
                 canvas.drawBitmap(neliPlayBitmap, null, RectF(left, topY, left + drawW, bottomY), neliPlayWmPaint)
             }
 
-            // 3) Header Band
+            // 3) Unified Dual-Logo Header Band (Left: NeliPlay N Logo | Center: Title | Right: Nelytics Logo)
+            val bitmapPaint = Paint().apply { isFilterBitmap = true; isAntiAlias = true }
+            val centerX = pageWidth / 2f
             var y: Float
             if (pageNum == 1) {
-                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 96f, headerDark)
-                canvas.drawRect(0f, 96f, pageWidth.toFloat(), 101f, emeraldBrightPaint)
-                // Small Nelytics logo badge inside header
-                if (logoBitmap != null) {
-                    val badgeRect = RectF(margin, 24f, margin + 48f, 72f)
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 104f, headerDark)
+                canvas.drawRect(0f, 104f, pageWidth.toFloat(), 109f, emeraldBrightPaint)
+
+                val logoSize = 52f
+                val logoTop = 26f
+                // Left: NeliPlay App N-shape Logo
+                val leftRect = RectF(margin, logoTop, margin + logoSize, logoTop + logoSize)
+                canvas.drawRoundRect(leftRect, 12f, 12f, whiteBg)
+                if (neliPlayLogoBitmap != null) {
                     canvas.save()
-                    val clipPath = Path().apply { addRoundRect(badgeRect, 10f, 10f, Path.Direction.CW) }
-                    canvas.clipPath(clipPath)
-                    canvas.drawBitmap(logoBitmap, null, badgeRect, Paint().apply { isFilterBitmap = true; isAntiAlias = true })
+                    val leftClip = Path().apply { addRoundRect(leftRect, 12f, 12f, Path.Direction.CW) }
+                    canvas.clipPath(leftClip)
+                    canvas.drawBitmap(neliPlayLogoBitmap, null, leftRect, bitmapPaint)
                     canvas.restore()
                 } else {
-                    canvas.drawRoundRect(RectF(margin, 24f, margin + 48f, 72f), 10f, 10f, emeraldPaint)
-                    canvas.drawText("N", margin + 15f, 57f, Paint().apply { color = Color.BLACK; textSize = 26f; isFakeBoldText = true; isAntiAlias = true })
+                    canvas.drawText("N", margin + 17f, logoTop + 36f, Paint().apply { color = Color.parseColor("#0D1510"); textSize = 26f; isFakeBoldText = true; isAntiAlias = true })
                 }
 
-                canvas.drawText("NELYTICS • ${type.label}", margin + 62f, 44f, titlePaint)
+                // Right: Nelytics App Logo
+                val rightLeft = pageWidth - margin - logoSize
+                val rightRect = RectF(rightLeft, logoTop, rightLeft + logoSize, logoTop + logoSize)
+                if (logoBitmap != null) {
+                    canvas.save()
+                    val rightClip = Path().apply { addRoundRect(rightRect, 12f, 12f, Path.Direction.CW) }
+                    canvas.clipPath(rightClip)
+                    canvas.drawBitmap(logoBitmap, null, rightRect, bitmapPaint)
+                    canvas.restore()
+                } else {
+                    canvas.drawRoundRect(rightRect, 12f, 12f, emeraldPaint)
+                    canvas.drawText("N", rightLeft + 17f, logoTop + 36f, Paint().apply { color = Color.BLACK; textSize = 26f; isFakeBoldText = true; isAntiAlias = true })
+                }
+
+                // Centered simple, understandable title between both logos
+                val maxTitleW = contentW - logoSize * 2f - 28f
+                val centeredTitlePaint = Paint(titlePaint).apply {
+                    textAlign = Paint.Align.CENTER
+                    textSize = 18f
+                }
+                while (centeredTitlePaint.measureText(type.label) > maxTitleW && centeredTitlePaint.textSize > 11.5f) {
+                    centeredTitlePaint.textSize -= 0.5f
+                }
+                val centeredSubPaint = Paint(subHeaderPaint).apply {
+                    textAlign = Paint.Align.CENTER
+                    textSize = 9.5f
+                }
+                val centeredTagPaint = Paint(subHeaderPaint).apply {
+                    textAlign = Paint.Align.CENTER
+                    color = Color.parseColor("#1ED760")
+                    textSize = 8.6f
+                }
+                canvas.drawText(type.label, centerX, 46f, centeredTitlePaint)
                 canvas.drawText(
-                    "NeliPlay App & Website  |  ${fmtRange(snapshot)}  |  $generatedDate",
-                    margin + 62f,
-                    63f,
-                    subHeaderPaint,
+                    "NeliPlay Data  •  ${fmtRange(snapshot)}",
+                    centerX,
+                    65f,
+                    centeredSubPaint,
                 )
                 canvas.drawText(
-                    "Official watermarked analytics report • Confidential owner copy",
-                    margin + 62f,
-                    79f,
-                    Paint(subHeaderPaint).apply { color = Color.parseColor("#1ED760"); textSize = 9f },
+                    "Nelytics Analytics  •  $generatedDate",
+                    centerX,
+                    81f,
+                    centeredTagPaint,
                 )
 
                 // KPI Summary Cards Row (3-up)
                 val gap = 10f
                 val cardW = (contentW - gap * 2) / 3f
-                val cardTop = 118f
-                val cardBottom = 178f
+                val cardTop = 124f
+                val cardBottom = 184f
                 kpis.take(3).forEachIndexed { i, kpi ->
                     val x0 = margin + i * (cardW + gap)
                     val rect = RectF(x0, cardTop, x0 + cardW, cardBottom)
@@ -821,18 +952,43 @@ object ReportExporter {
                     canvas.drawText(displayVal, x0 + 12f, cardTop + 39f, dynamicValPaint)
                     canvas.drawText(kpi.sub.take(28), x0 + 12f, cardTop + 53f, kpiSubPaint)
                 }
-                y = 200f
+                y = 208f
             } else {
-                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 54f, headerDark)
-                canvas.drawRect(0f, 54f, pageWidth.toFloat(), 58f, emeraldBrightPaint)
-                canvas.drawText("NELYTICS • ${type.label}", margin, 33f, Paint(titlePaint).apply { textSize = 14f })
-                canvas.drawText(
-                    fmtRange(snapshot),
-                    pageWidth - margin,
-                    33f,
-                    Paint(subHeaderPaint).apply { textAlign = Paint.Align.RIGHT },
-                )
-                y = 86f
+                canvas.drawRect(0f, 0f, pageWidth.toFloat(), 58f, headerDark)
+                canvas.drawRect(0f, 58f, pageWidth.toFloat(), 62f, emeraldBrightPaint)
+
+                val smSize = 30f
+                val smTop = 14f
+                val smLeftRect = RectF(margin, smTop, margin + smSize, smTop + smSize)
+                canvas.drawRoundRect(smLeftRect, 7f, 7f, whiteBg)
+                if (neliPlayLogoBitmap != null) {
+                    canvas.save()
+                    val leftClip = Path().apply { addRoundRect(smLeftRect, 7f, 7f, Path.Direction.CW) }
+                    canvas.clipPath(leftClip)
+                    canvas.drawBitmap(neliPlayLogoBitmap, null, smLeftRect, bitmapPaint)
+                    canvas.restore()
+                }
+                val smRightLeft = pageWidth - margin - smSize
+                val smRightRect = RectF(smRightLeft, smTop, smRightLeft + smSize, smTop + smSize)
+                if (logoBitmap != null) {
+                    canvas.save()
+                    val rightClip = Path().apply { addRoundRect(smRightRect, 7f, 7f, Path.Direction.CW) }
+                    canvas.clipPath(rightClip)
+                    canvas.drawBitmap(logoBitmap, null, smRightRect, bitmapPaint)
+                    canvas.restore()
+                }
+
+                val smTitlePaint = Paint(titlePaint).apply {
+                    textAlign = Paint.Align.CENTER
+                    textSize = 13f
+                }
+                val smSubPaint = Paint(subHeaderPaint).apply {
+                    textAlign = Paint.Align.CENTER
+                    textSize = 8.2f
+                }
+                canvas.drawText(type.label, centerX, 29f, smTitlePaint)
+                canvas.drawText("NeliPlay Data  •  ${fmtRange(snapshot)}", centerX, 43f, smSubPaint)
+                y = 90f
             }
 
             // 4) Table Content

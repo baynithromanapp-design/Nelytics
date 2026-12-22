@@ -53,6 +53,7 @@ import com.example.ui.components.EmeraldHeroKpiCard
 import com.example.ui.components.EmptyDataState
 import com.example.ui.components.MetricFormat
 import com.example.ui.components.ObsidianPanel
+import com.example.ui.components.PdfDownloadButton
 import com.example.ui.components.PillBarChart
 import com.example.ui.components.SectionHeader
 import com.example.ui.theme.CoralAlert
@@ -73,6 +74,7 @@ import java.util.Locale
 fun GitHubReleasesScreen(
     uiState: NelyticsUiState,
     onRefresh: () -> Unit,
+    onExportPdf: () -> Unit = {},
 ) {
     val g = uiState.snapshot.gitHubReleases
     val context = LocalContext.current
@@ -287,6 +289,15 @@ fun GitHubReleasesScreen(
                     emptyLabel = "Tap refresh to load GitHub releases",
                 )
             }
+        }
+
+        // PDF Export for Total NeliPlay App Downloads sheet
+        item {
+            PdfDownloadButton(
+                label = "Download Total App Downloads PDF",
+                onClick = onExportPdf,
+                modifier = Modifier.fillMaxWidth().testTag("github_releases_pdf_button"),
+            )
         }
 
         // Honest measurement note
